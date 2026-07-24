@@ -6,7 +6,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 from pydantic import BaseModel
 from typing import List, Optional
-from passlib.context import CryptContext
+import bcrypt
 import jwt
 from datetime import datetime, timedelta
 
@@ -16,7 +16,6 @@ SECRET_KEY = "ishikawaina"
 ALGORITHM = "HS256"
 TOKEN_EXPIRES = 30
 
-pwd_context = CryptContext(schemes=['bcrypt'], deprecated='auto')
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
 engine = create_engine("sqlite:///users.db", connect_args={"check_same_thread": False})
@@ -62,10 +61,10 @@ class TokenData(BaseModel):
     email: Optional[str] = None
 
 def verify_pwd(plain_pwd: str, hashed_pws: str) -> bool:
-    return pwd_context.verify(plain_pwd, hashed_pws)
+    return bcrypt.checkpw(plain_pwd.encode('utf-8'), hashed_pws.encode('utf-8'))
 
 def get_pwd_hash(password: str) -> str:
-    return pwd_context.hash(password)
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta]=None):
     to_encode = data.copy()
@@ -159,11 +158,15 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
 @app.post('/token', response_model=Token)
 def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == form_data.username).first()
-    print(user)
-    if not user or not verify_pwd(form_data.password, user.hashed_pwd):
+    if not user:
         raise HTTPException(
             status_code=404,
-            detail="Wrong info!"
+            detail="User not found! Wrong email"
+        )
+    if not verify_pwd(form_data.password, user.hashed_pwd):
+        raise HTTPException(
+            status_code=404,
+            detail="Wrong password!"
         )
     if not user.is_active:
         raise HTTPException(
